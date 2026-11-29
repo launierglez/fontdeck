@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fontdeck"
+version = "1.0.0"
+description = "Interactive Terminal UI & CLI Font Installer for Linux, BSD/Unix & macOS (Nerd Fonts, Google Fonts, Microsoft & Popular Dev Fonts)"
+readme = "README.md"
+license = {text = "MIT"}
+authors = [{name = "launierglez"}]
+requires-python = ">=3.8"
+keywords = ["fonts", "linux", "macos", "bsd", "unix", "tui", "curses", "nerd-fonts", "google-fonts", "microsoft-fonts", "cli"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console :: Curses",
+    "Intended Audience :: Developers",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: POSIX :: BSD",
+    "Operating System :: MacOS :: MacOS X",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.8",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: System :: Installation/Setup",
+    "Topic :: Utilities",
+]
+dependencies = []
+
+[project.scripts]
+fontdeck = "fontdeck.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/launierglez/fontdeck"
+Repository = "https://github.com/launierglez/fontdeck"
+Issues = "https://github.com/launierglez/fontdeck/issues"
+
+[tool.setuptools.packages.find]
+where = ["src"]

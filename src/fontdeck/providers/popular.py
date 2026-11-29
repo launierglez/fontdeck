@@ -1,0 +1,198 @@
+"""Curated Popular Developer & UI Fonts provider (official GitHub Releases)."""
+
+from __future__ import annotations
+
+from fontdeck.models import ArchiveType, FontAsset, FontSource
+from fontdeck.providers.base import BaseProvider
+
+
+class PopularFontsProvider(BaseProvider):
+    """Curated catalog of popular open-source developer & UI fonts resolved from upstream."""
+
+    source = FontSource.POPULAR
+
+    def list_fonts(self, *, force_refresh: bool = False) -> tuple[str, list[FontAsset]]:
+        del force_refresh  # Static curated list; releases resolve lazily at install time.
+
+        fonts: list[FontAsset] = [
+            FontAsset(
+                id="JetBrainsMono",
+                name="JetBrains Mono",
+                source=FontSource.POPULAR,
+                archive_type=ArchiveType.ZIP,
+                category="Monospace",
+                description="Developer typeface with ligatures by JetBrains",
+                repo="JetBrains/JetBrainsMono",
+                asset_pattern=r"JetBrainsMono-.*\.zip$",
+            ),
+            FontAsset(
+                id="FiraCode",
+                name="Fira Code",
+                source=FontSource.POPULAR,
+                archive_type=ArchiveType.ZIP,
+                category="Monospace",
+                description="Free monospaced font with programming ligatures",
+                repo="tonsky/FiraCode",
+                asset_pattern=r"Fira_Code_v.*\.zip$",
+            ),
+            FontAsset(
+                id="Inter",
+                name="Inter",
+                source=FontSource.POPULAR,
+                archive_type=ArchiveType.ZIP,
+                category="Sans Serif",
+                description="Highly legible UI typeface crafted for screens",
+                repo="rsms/inter",
+                asset_pattern=r"Inter-.*\.zip$",
+            ),
+            FontAsset(
+                id="Monaspace",
+                name="GitHub Monaspace",
+                source=FontSource.POPULAR,
+                archive_type=ArchiveType.ZIP,
+                category="Monospace",
+                description="GitHub's superfamily of 5 variable code fonts (Neon, Argon, Xenon, Radon, Krypton)",
+                repo="githubnext/monaspace",
+                asset_pattern=r"monaspace-.*\.zip$",
+            ),
+            FontAsset(
+                id="Geist",
+                name="Vercel Geist",
+                source=FontSource.POPULAR,
+                archive_type=ArchiveType.ZIP,
+                category="UI & Mono",
+                description="Modern Sans & Mono font family by Vercel",
+                repo="vercel/geist-font",
+                asset_pattern=r"Geist.*\.zip$",
+            ),
+            FontAsset(
+                id="IBMPlex",
+                name="IBM Plex",
+                source=FontSource.POPULAR,
+                archive_type=ArchiveType.ZIP,
+                category="Superfamily",
+                description="IBM's corporate & developer typeface (Sans, Serif, Mono)",
+                repo="IBM/plex",
+                asset_pattern=r"(TrueType|OpenType)\.zip$",
+            ),
+            FontAsset(
+                id="Hack",
+                name="Hack",
+                source=FontSource.POPULAR,
+                archive_type=ArchiveType.ZIP,
+                category="Monospace",
+                description="Typeface designed specifically for source code",
+                repo="source-foundry/Hack",
+                asset_pattern=r"Hack-v.*-ttf\.zip$",
+            ),
+            FontAsset(
+                id="MapleMono",
+                name="Maple Mono",
+                source=FontSource.POPULAR,
+                archive_type=ArchiveType.ZIP,
+                category="Monospace",
+                description="Rounded open-source coding font with smooth ligatures",
+                repo="subframe7536/maple-font",
+                asset_pattern=r"MapleMono-TTF\.zip$",
+            ),
+            FontAsset(
+                id="VictorMono",
+                name="Victor Mono",
+                source=FontSource.POPULAR,
+                url="https://rubjo.github.io/victor-mono/VictorMonoAll.zip",
+                archive_type=ArchiveType.ZIP,
+                category="Monospace",
+                description="Coding font with cursive italics and programming ligatures",
+            ),
+            FontAsset(
+                id="SourceCodePro",
+                name="Source Code Pro",
+                source=FontSource.POPULAR,
+                archive_type=ArchiveType.ZIP,
+                category="Monospace",
+                description="Adobe's open-source monospaced coding font",
+                repo="adobe-fonts/source-code-pro",
+                asset_pattern=r"TTF-source-code-pro-.*\.zip$",
+            ),
+            FontAsset(
+                id="SourceSans3",
+                name="Source Sans 3",
+                source=FontSource.POPULAR,
+                archive_type=ArchiveType.ZIP,
+                category="Sans Serif",
+                description="Adobe's flagship open-source sans-serif family",
+                repo="adobe-fonts/source-sans",
+                asset_pattern=r"TTF-source-sans-.*\.zip$",
+            ),
+            FontAsset(
+                id="SourceSerif4",
+                name="Source Serif 4",
+                source=FontSource.POPULAR,
+                archive_type=ArchiveType.ZIP,
+                category="Serif",
+                description="Adobe's open-source serif typeface for editorial & UI",
+                repo="adobe-fonts/source-serif",
+                asset_pattern=r"source-serif-.*Desktop\.zip$",
+            ),
+            FontAsset(
+                id="UbuntuSans",
+                name="Ubuntu Sans",
+                source=FontSource.POPULAR,
+                archive_type=ArchiveType.ZIP,
+                category="Sans Serif",
+                description="Canonical's modern Ubuntu variable UI typeface",
+                repo="canonical/Ubuntu-Sans-fonts",
+                asset_pattern=r".*\.zip$",
+            ),
+            FontAsset(
+                id="UbuntuSansMono",
+                name="Ubuntu Sans Mono",
+                source=FontSource.POPULAR,
+                archive_type=ArchiveType.ZIP,
+                category="Monospace",
+                description="Canonical's modern Ubuntu monospaced font",
+                repo="canonical/Ubuntu-Sans-Mono-fonts",
+                asset_pattern=r".*\.zip$",
+            ),
+            FontAsset(
+                id="Iosevka",
+                name="Iosevka",
+                source=FontSource.POPULAR,
+                archive_type=ArchiveType.ZIP,
+                category="Monospace",
+                description="Slender, customizable open-source monospace font for terminals",
+                repo="be5invis/Iosevka",
+                asset_pattern=r"PkgTTF-Iosevka-.*\.zip$",
+            ),
+            FontAsset(
+                id="CommitMono",
+                name="Commit Mono",
+                source=FontSource.POPULAR,
+                archive_type=ArchiveType.ZIP,
+                category="Monospace",
+                description="Anonymous, neutral programming typeface with smart kerning",
+                repo="eigilnikolajsen/commit-mono",
+                asset_pattern=r"CommitMono-.*\.zip$",
+            ),
+            FontAsset(
+                id="Recursive",
+                name="Recursive",
+                source=FontSource.POPULAR,
+                archive_type=ArchiveType.ZIP,
+                category="Variable",
+                description="Versatile variable font spanning Mono, Sans, Linear & Casual",
+                repo="arrowtype/recursive",
+                asset_pattern=r"ArrowType-Recursive-.*\.zip$",
+            ),
+            FontAsset(
+                id="NotoColorEmoji",
+                name="Noto Color Emoji",
+                source=FontSource.POPULAR,
+                archive_type=ArchiveType.TTF,
+                category="Emoji",
+                description="Google's official full-color Unicode emoji font",
+                google_family="Noto Color Emoji",
+            ),
+        ]
+
+        return f"{len(fonts)} curated upstream releases", fonts
