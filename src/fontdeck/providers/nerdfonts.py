@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fontdeck.config import HAS_LZMA
 from fontdeck.models import ArchiveType, FontAsset, FontSource
-from fontdeck.providers.base import BaseProvider, fetch_github_latest_release
+from fontdeck.providers.base import BaseProvider, fetch_github_latest_release, github_sha256
 
 NERD_FONTS_REPO = "ryanoasis/nerd-fonts"
 EXCLUDED_ASSETS = frozenset({"FontPatcher"})
@@ -53,6 +53,7 @@ class NerdFontsProvider(BaseProvider):
                 category="Patched",
                 description=f"Nerd Font patched release ({tag})",
                 version=tag,
+                sha256=github_sha256(item),
                 repo=NERD_FONTS_REPO,
             )
 

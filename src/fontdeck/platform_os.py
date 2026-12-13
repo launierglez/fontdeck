@@ -1,7 +1,8 @@
-"""OS and platform abstraction for Linux, BSD/Unix, and macOS (POSIX)."""
+"""OS and platform abstraction for Linux, BSD/Unix, macOS, and Windows (POSIX)."""
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 import os
 import shutil
 import sys
@@ -11,9 +12,13 @@ from pathlib import Path
 from fontdeck.models import InstallScope
 
 
+portable_root = ContextVar("portable_root", default=None)
+
+
 class PlatformKind(str, Enum):
     """Supported POSIX operating system families."""
 
+    WINDOWS = "windows"
     LINUX = "linux"
     MACOS = "macos"
     BSD = "bsd"
@@ -23,6 +28,8 @@ class PlatformKind(str, Enum):
 def detect_platform(sys_platform: str | None = None) -> PlatformKind:
     """Detect the current OS family."""
     plat = (sys_platform or sys.platform).lower()
+    if plat == "win32":
+        return PlatformKind.WINDOWS
     if plat.startswith("linux"):
         return PlatformKind.LINUX
     if plat == "darwin":
@@ -38,9 +45,26 @@ def is_root() -> bool:
     return bool(geteuid is not None and geteuid() == 0)
 
 
+def supports_global() -> bool:
+    return portable_root.get() is None and detect_platform() != PlatformKind.WINDOWS
+
+
+def windows_registration() -> bool:
+    return portable_root.get() is None and detect_platform() == PlatformKind.WINDOWS
+
+
 def get_fonts_root(scope: InstallScope, *, platform: PlatformKind | None = None) -> Path:
     """Return the system or user fonts directory for the current OS."""
     plat = platform or detect_platform()
+    if portable_root.get() is not None:
+        if scope == InstallScope.GLOBAL:
+            raise ValueError("Portable mode supports user scope only.")
+        return portable_root.get()
+    if plat == PlatformKind.WINDOWS:
+        if scope == InstallScope.GLOBAL:
+            raise ValueError("Windows supports user scope only.")
+        local = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+        return local / "Microsoft" / "Windows" / "Fonts" / "FontDeck"
     if plat == PlatformKind.MACOS:
         if scope == InstallScope.GLOBAL:
             return Path("/Library/Fonts")
@@ -58,7 +82,7 @@ def get_fonts_root(scope: InstallScope, *, platform: PlatformKind | None = None)
 def needs_font_cache(platform: PlatformKind | None = None) -> bool:
     """Return True if the platform uses fontconfig (fc-cache)."""
     plat = platform or detect_platform()
-    return plat != PlatformKind.MACOS
+    return portable_root.get() is None and plat not in (PlatformKind.MACOS, PlatformKind.WINDOWS)
 
 
 def get_privilege_tool() -> str | None:

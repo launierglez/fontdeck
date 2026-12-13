@@ -13,6 +13,7 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
+from fontdeck.platform_os import portable_root
 from fontdeck.installer import (
     ExtractionError,
     detect_installed_fonts,
@@ -97,6 +98,7 @@ class TestInstallAndUninstall(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             xdg_data = tmp_path / "xdg_data"
+            self.addCleanup(portable_root.reset, portable_root.set(xdg_data))
             sample_zip = tmp_path / "sample.zip"
             _make_test_zip(sample_zip)
 

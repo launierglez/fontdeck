@@ -7,14 +7,16 @@ import difflib
 import subprocess
 import sys
 from typing import Sequence
+from concurrent.futures import ThreadPoolExecutor
 
 from fontdeck import APP_NAME, __version__
 from fontdeck.cache import CatalogCache
 from fontdeck.config import NetworkError
 from fontdeck.installer import detect_installed_fonts, install_font_batch, uninstall_fonts
 from fontdeck.models import FontAsset, FontSource, InstalledFont, InstallScope
-from fontdeck.providers import get_all_providers, get_provider, resolve_font_asset
-from fontdeck.tui import FontDeckTUI
+from fontdeck.providers import get_all_providers, resolve_font_asset
+from pathlib import Path
+from fontdeck.platform_os import portable_root, supports_global
 
 
 def _norm(value: str) -> str:
@@ -25,7 +27,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=APP_NAME,
         description=(
-            "Interactive Terminal UI & CLI font installer for Linux, BSD/Unix, and macOS "
+            "Interactive Terminal UI & CLI font installer for Linux, BSD/Unix, macOS, and Windows "
             "(Nerd Fonts, Google Fonts, Microsoft Fonts, and Popular Dev Fonts)."
         ),
     )
@@ -99,6 +101,8 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Delete locally cached font catalogs and exit.",
     )
+    parser.add_argument("--font-dir", type=Path, metavar="DIR",
+                        help="Manage a portable folder without system registration or font cache changes.")
     return parser
 
 
@@ -141,15 +145,26 @@ def _confirm_eula_cli(eula_fonts: list[FontAsset], assume_yes: bool) -> bool:
     return answer in ("y", "yes")
 
 
+def _catalogs(providers, sources, refresh):
+    # Resolve in parallel but preserve source priority for ambiguous font names.
+    with ThreadPoolExecutor(max_workers=min(4, len(sources))) as pool:
+        pending = {
+            source: pool.submit(providers[source].list_fonts, force_refresh=refresh)
+            for source in sources
+        }
+        for source, future in pending.items():
+            yield source, future
+
+
 def _cmd_list(args: argparse.Namespace, cache: CatalogCache) -> int:
     sources = _sources_from_arg(args.source, default_all=False)
     providers = get_all_providers(cache)
     query_norm = _norm(args.filter)
     total = 0
 
-    for source in sources:
+    for source, future in _catalogs(providers, sources, args.refresh):
         try:
-            subtitle, fonts = providers[source].list_fonts(force_refresh=args.refresh)
+            subtitle, fonts = future.result()
         except NetworkError as exc:
             print(f"[{source.display_name}] Error: {exc}", file=sys.stderr)
             return 1
@@ -197,9 +212,9 @@ def _cmd_install(args: argparse.Namespace, cache: CatalogCache) -> int:
     providers = get_all_providers(cache)
 
     loaded_catalogs: list[FontAsset] = []
-    for source in sources:
+    for source, future in _catalogs(providers, sources, args.refresh):
         try:
-            _, fonts = providers[source].list_fonts(force_refresh=args.refresh)
+            _, fonts = future.result()
             loaded_catalogs.extend(fonts)
         except NetworkError as exc:
             print(f"Warning: Could not load {source.display_name}: {exc}", file=sys.stderr)
@@ -230,7 +245,7 @@ def _cmd_install(args: argparse.Namespace, cache: CatalogCache) -> int:
     eula_fonts = [f for f in to_install if f.requires_eula]
     if eula_fonts and not _confirm_eula_cli(eula_fonts, assume_yes=args.yes):
         print("Cancelled.")
-        return 0
+        return 1
 
     scope = InstallScope(args.scope or "user")
     try:
@@ -308,6 +323,8 @@ def _run_update_targets(
     providers = get_all_providers(cache)
     catalog_cache: dict[FontSource, list[FontAsset]] = {}
 
+    failed = 0
+    current = 0
     for item in targets:
         if item.source not in catalog_cache:
             try:
@@ -321,21 +338,33 @@ def _run_update_targets(
         asset = _match_font(item.effective_id, catalog) or _match_font(item.display_name, catalog)
         if asset is None:
             print(f"Warning: Could not find upstream entry for '{item.display_name}' ({item.source.value}); skipping.", file=sys.stderr)
+            failed += 1
+            continue
+        if asset.repo and not asset.url:
+            try:
+                asset = resolve_font_asset(asset, cache, force_refresh=force_refresh)
+            except NetworkError as exc:
+                print(f"Cannot resolve {asset.name}: {exc}", file=sys.stderr)
+                failed += 1
+                continue
+        if asset.version and asset.version != "latest" and item.version == asset.version:
+            current += 1
             continue
         by_scope[item.scope].append(asset)
 
     all_assets = by_scope[InstallScope.USER] + by_scope[InstallScope.GLOBAL]
+    if current:
+        print(f"{current} already up to date.")
     if not all_assets:
-        print("No updatable fonts matched upstream catalogs.")
-        return 1
+        return int(bool(failed))
 
     eula_fonts = [f for f in all_assets if f.requires_eula]
     if eula_fonts and not _confirm_eula_cli(eula_fonts, assume_yes=assume_yes):
         print("Cancelled.")
-        return 0
+        return 1
 
     total_ok = 0
-    total_fail = 0
+    total_fail = failed
     for scope, assets in by_scope.items():
         if not assets:
             continue
@@ -358,6 +387,7 @@ def _run_update_targets(
 def _cmd_update(args: argparse.Namespace, cache: CatalogCache) -> int:
     scope_filter = InstallScope(args.scope) if args.scope else None
     installed = detect_installed_fonts(scope=scope_filter)
+    missing = []
     if args.update:
         targets, missing = _match_installed(args.update, installed)
         for item in missing:
@@ -365,7 +395,8 @@ def _cmd_update(args: argparse.Namespace, cache: CatalogCache) -> int:
     else:
         targets = installed
 
-    return _run_update_targets(targets, cache, force_refresh=True, assume_yes=args.yes)
+    status = _run_update_targets(targets, cache, force_refresh=True, assume_yes=args.yes)
+    return status or int(bool(missing))
 
 
 def _run_interactive(args: argparse.Namespace, cache: CatalogCache) -> int:
@@ -375,6 +406,13 @@ def _run_interactive(args: argparse.Namespace, cache: CatalogCache) -> int:
             "Use CLI flags like --list or --install for non-interactive mode.",
             file=sys.stderr,
         )
+        return 1
+
+    try:
+        from fontdeck.tui import FontDeckTUI
+    except ImportError as exc:
+        print(f"Interactive mode requires curses ({exc}). On Windows install windows-curses "
+              "or use --list, --install or --installed.", file=sys.stderr)
         return 1
 
     initial_source = FontSource(args.source) if args.source and args.source != "all" else FontSource.NERD
@@ -420,9 +458,13 @@ def _run_interactive(args: argparse.Namespace, cache: CatalogCache) -> int:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    cache = CatalogCache()
-
+    folder = args.font_dir.expanduser().resolve() if args.font_dir else None
+    token = portable_root.set(folder)
     try:
+        if args.scope == "global" and not supports_global():
+            print("Global scope is unavailable on Windows or in portable mode.", file=sys.stderr)
+            return 1
+        cache = CatalogCache()
         if args.clear_cache:
             removed = cache.clear()
             print(f"Cleared {removed} cached catalog file(s) from {cache.cache_dir}.")
@@ -441,3 +483,5 @@ def main(argv: Sequence[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("\nInterrupted.", file=sys.stderr)
         return 130
+    finally:
+        portable_root.reset(token)

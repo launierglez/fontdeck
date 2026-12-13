@@ -155,7 +155,7 @@ class TestCLI(unittest.TestCase):
              redirect_stdout(out), \
              redirect_stderr(err):
             code = cli_main(["--install", "Arial", "--source", "microsoft"])
-        self.assertEqual(code, 0)
+        self.assertEqual(code, 1)
         self.assertIn("--yes", err.getvalue())
 
 

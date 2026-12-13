@@ -17,7 +17,7 @@ from fontdeck.platform_os import get_fonts_root
 USER_AGENT = f"{APP_NAME}/{__version__} (+https://github.com/launierglez/fontdeck)"
 FONT_EXTENSIONS = (".ttf", ".otf", ".ttc")
 METADATA_FILENAME = ".fontdeck.json"
-MAX_EXTRACTED_BYTES = 512 * 1024 * 1024  # 512 MiB safety limit per archive
+MAX_EXTRACTED_BYTES = 512 * 1024 * 1024  # 512 MiB per download and per extracted family
 
 try:
     import lzma  # noqa: F401

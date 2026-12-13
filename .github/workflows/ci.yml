@@ -13,8 +13,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
 
     steps:
       - name: Checkout repository
@@ -26,17 +26,23 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Syntax and shell validation
+        shell: bash
         run: |
-          python3 -m compileall -q src tests
+          python -m compileall -q src tests
           sh -n install.sh
 
       - name: Run unit test suite
         env:
           PYTHONPATH: src
-        run: python3 -m unittest discover -s tests -v
+        run: python -m unittest discover -s tests -v
 
       - name: Verify CLI smoke commands
         run: |
-          ./fontdeck --version
-          ./fontdeck --list --source microsoft --filter arial
-          ./fontdeck --list --source popular --filter mono
+          python fontdeck --version
+          python fontdeck --list --source microsoft --filter arial
+          python fontdeck --list --source popular --filter mono
+
+      - name: Check portable application
+        run: |
+          python build_portable.py
+          python dist/fontdeck.pyz --list --source popular --filter mono

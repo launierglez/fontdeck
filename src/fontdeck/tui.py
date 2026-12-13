@@ -6,6 +6,7 @@ import curses
 import os
 import textwrap
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Literal
 
 from fontdeck import __version__
@@ -13,7 +14,7 @@ from fontdeck.cache import CatalogCache
 from fontdeck.config import NetworkError
 from fontdeck.installer import detect_installed_fonts
 from fontdeck.models import FontAsset, FontSource, InstalledFont, InstallScope
-from fontdeck.platform_os import get_fonts_root, get_privilege_tool
+from fontdeck.platform_os import get_fonts_root, get_privilege_tool, supports_global
 from fontdeck.providers import get_all_providers
 
 TabKey = Literal["nerd", "google", "microsoft", "popular", "installed"]
@@ -36,6 +37,7 @@ class TUIAction:
     scope: InstallScope = InstallScope.USER
 
 
+@lru_cache(maxsize=16384)
 def _normalize_search(text: str) -> str:
     """Case- and space-insensitive normalization for effortless search."""
     return "".join(ch for ch in text.casefold() if not ch.isspace())
@@ -234,6 +236,8 @@ class FontDeckTUI:
         stdscr: curses.window,
         selected_fonts: list[FontAsset],
     ) -> InstallScope | None:
+        if not supports_global():
+            return InstallScope.USER
         priv = get_privilege_tool()
         priv_hint = f"Requires {priv}" if priv else "Requires root privileges"
         options = [
@@ -307,7 +311,7 @@ class FontDeckTUI:
         targets: list[InstalledFont],
     ) -> Literal["uninstall", "update"] | None:
         options: list[tuple[Literal["uninstall", "update"], str, str]] = [
-            ("update", "Update / Reinstall Selected", "Download the latest upstream version for each selected font."),
+            ("update", "Update Selected", "Download the latest upstream version for each selected font."),
             ("uninstall", "Uninstall Selected", "Remove the selected font directories and refresh the font cache."),
         ]
         cursor = 0
@@ -378,6 +382,7 @@ class FontDeckTUI:
         stdscr.keypad(True)
         _init_colors()
 
+        last_filter = None
         while True:
             tab = self.active_tab
             is_installed_tab = tab == "installed"
@@ -393,22 +398,26 @@ class FontDeckTUI:
                 error_msg = ""
 
             query = self.queries[tab]
-            if is_installed_tab:
-                filtered_installed = [
-                    item
-                    for item in self.installed_list
-                    if _matches_query(query, item.display_name, item.name, item.source.display_name, item.scope.value)
-                ]
-                filtered_count = len(filtered_installed)
-                filtered_fonts: list[FontAsset] = []
-            else:
-                filtered_fonts = [
-                    f
-                    for f in all_fonts
-                    if _matches_query(query, f.name, f.id, f.category, f.description)
-                ]
-                filtered_count = len(filtered_fonts)
-                filtered_installed = []
+            rows = self.installed_list if is_installed_tab else all_fonts
+            # Navigation and selection do not change the filtered rows.
+            if last_filter is None or last_filter[0] is not rows or last_filter[1] != query:
+                last_filter = (rows, query)
+                if is_installed_tab:
+                    filtered_installed = [
+                        item
+                        for item in self.installed_list
+                        if _matches_query(query, item.display_name, item.name, item.source.display_name, item.scope.value)
+                    ]
+                    filtered_count = len(filtered_installed)
+                    filtered_fonts: list[FontAsset] = []
+                else:
+                    filtered_fonts = [
+                        f
+                        for f in all_fonts
+                        if _matches_query(query, f.name, f.id, f.category, f.description)
+                    ]
+                    filtered_count = len(filtered_fonts)
+                    filtered_installed = []
 
             max_y, max_x = stdscr.getmaxyx()
             cursor = max(0, min(self.cursors[tab], max(0, filtered_count - 1)))

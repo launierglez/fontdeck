@@ -39,7 +39,7 @@ class FontSource(str, Enum):
 
 
 class InstallScope(str, Enum):
-    """Installation target scope on Linux."""
+    """Installation target scope."""
 
     USER = "user"
     GLOBAL = "global"

@@ -1,81 +1,65 @@
-# 🔤 FontDeck
-
-**Interactive Terminal UI (TUI) & CLI Font Installer for Linux, BSD/Unix, and macOS.**
+# FontDeck
 
 [![CI](https://github.com/launierglez/fontdeck/actions/workflows/ci.yml/badge.svg)](https://github.com/launierglez/fontdeck/actions/workflows/ci.yml)
-[![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-blue.svg)](https://www.python.org/)
-[![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-brightgreen.svg)](#requirements)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
 
-🌐 **English** | [🇪🇸 Español](README.es.md)
+**English** · [Español](README.es.md)
 
----
+Browse, install, update and remove font families from **Nerd Fonts**, **Google Fonts**, **Microsoft** and a curated developer catalog. Use the interactive terminal menu or script the same operations with the CLI.
 
-**FontDeck** lets you browse, search, install, update, and uninstall fonts from **Nerd Fonts**, **Google Fonts**, **Microsoft Fonts** (Open-Source, Office metric-compatible, and Classic Core Fonts), and **Popular Developer & UI Fonts** — all from a fast, zero-dependency Python `curses` TUI or scriptable CLI.
+## Quick start
 
-## ✨ Features
+[Download fontdeck.pyz for v1.1.0](https://github.com/launierglez/fontdeck/releases/download/v1.1.0/fontdeck.pyz). You need Python 3.8 or newer and internet access for font downloads. The single file contains the application. The CLI uses only the Python standard library.
 
-* 📚 **4 Built-in Font Catalogs (2,000+ Families):**
-  * **Nerd Fonts:** Always up-to-date catalog from `ryanoasis/nerd-fonts` GitHub Releases (prefers `.tar.xz` when `lzma` is available).
-  * **Google Fonts:** Full official catalog (~1,900+ families, ranked by popularity) with **no API key required**.
-  * **Microsoft Fonts:**
-    * *Microsoft Open-Source:* Cascadia Code & Selawik (Segoe UI metric-compatible).
-    * *Office Metric-Compatible (Free / OFL):* Liberation Fonts, Carlito (Calibri), Caladea (Cambria), Arimo (Arial), Tinos (Times New Roman), Cousine (Courier New).
-    * *Classic MS Core Fonts (EULA + `cabextract`):* Arial, Times New Roman, Verdana, Georgia, Courier New, Trebuchet MS, Comic Sans MS, Impact, Andale Mono, Webdings (individual or full bundle).
-  * **Popular Dev & UI Fonts:** Curated upstream GitHub Releases resolved lazily (JetBrains Mono, Fira Code, Inter, GitHub Monaspace, Vercel Geist, IBM Plex, Hack, Maple Mono, Victor Mono, Source Code/Sans/Serif, Ubuntu Sans/Mono, Iosevka, Commit Mono, Recursive, Noto Color Emoji).
-* 🖥️ **Multi-Tab Interactive TUI (`curses`):**
-  * Switch seamlessly between providers and your **Installed** fonts tab.
-  * Cross-tab multi-selection preserved when navigating back.
-  * Instant live search (case- and space-insensitive: `opensans` matches `Open Sans`).
-  * Shows `[user]` / `[global]` installed badges and EULA confirmation prompts.
-* ⚙️ **Scriptable Non-Interactive CLI:** `--list`, `--install`, `--installed`, `--uninstall`, `--update`, `--filter`, `--scope`, `--refresh`, `--yes`.
-* 🌍 **Universal POSIX Support (Zero External Dependencies):**
-  * Works on **all Linux distributions** (Debian/Ubuntu, Arch, Fedora, openSUSE, Alpine, Void, Gentoo, etc.), **BSD/Unix** (FreeBSD, OpenBSD, NetBSD), and **macOS**.
-  * Auto-detects `sudo` or `doas` for global installs and runs `fc-cache` on Fontconfig systems (automatic on macOS).
-* ⚡ **Smart Caching & Safety:**
-  * Local JSON catalog cache (`~/.cache/fontdeck/`) with TTL and offline/rate-limit fallback.
-  * Automatic `GITHUB_TOKEN` / `GH_TOKEN` support to avoid GitHub API rate limits.
-  * Safe extraction: blocks path traversal, strips `__MACOSX` / `._*` junk files, enforces extraction size limits, and uses atomic downloads with retries.
-
-## 📋 Requirements
-
-* **OS:** Linux, BSD/Unix, or macOS
-* **Python:** Python 3.8+ (standard library only — zero `pip` dependencies)
-* **Optional:**
-  * `fontconfig` (`fc-cache`) on Linux/BSD for automatic font cache refresh
-  * `sudo` or `doas` for **Global (All Users)** installs
-  * `cabextract` **only** if installing classic Microsoft Core Fonts (`Arial`, `Times New Roman`, etc.)
-
-## ⚡ Quick Start
-
-### 1. Run Immediately (One-Liner — No Clone Needed)
-
-Works in **Bash, Zsh, Fish, Dash, Ash (Alpine), macOS `sh`, and BSD `sh`**:
+From your download folder on Linux, macOS or BSD, run
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/launierglez/fontdeck/main/install.sh | sh
+python3 fontdeck.pyz --list --source popular --filter mono
+python3 fontdeck.pyz --install Inter --source popular
+python3 fontdeck.pyz --installed
 ```
 
-### 2. Install Permanently to `~/.local/bin/fontdeck`
+On Windows, open PowerShell and run
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/launierglez/fontdeck/main/install.sh | sh -s -- --install-bin
+```powershell
+py fontdeck.pyz --list --source popular --filter mono
+py fontdeck.pyz --install Inter --source popular
+py fontdeck.pyz --installed
 ```
 
-### 3. Install via `pipx` or `uv`
+Run the file without arguments to open the menu. The interactive interface requires `curses`. On Windows, install the optional package with `py -m pip install windows-curses`.
+
+## What's new in v1.1.0
+
+Updates now back up legacy installations, check file ownership and skip matching known versions. This release also adds parallel downloads, faster menu filtering, portable folders and experimental Windows support.
+
+## Platform support
+
+| Platform | Installation and requirements |
+| --- | --- |
+| Linux and BSD | User or system fonts. Uses `fc-cache` when available. |
+| macOS | User or system Library font directories. |
+| Windows 10/11 (experimental) | Current user only. Sign out and back in to apply registry changes. |
+| Other Python environments | Use `--font-dir` to download files without OS registration. |
+
+Global installations require root privileges, `sudo` or `doas`. Classic Microsoft Core Fonts require `cabextract` and license acceptance. If you hit GitHub rate limits, set `GITHUB_TOKEN` or `GH_TOKEN`.
+
+## Portable folder
+
+Use the same folder for each operation. Import the files into your application or use the host font installer. FontDeck cannot remove copies you import elsewhere.
 
 ```sh
-pipx install git+https://github.com/launierglez/fontdeck.git
-# or run without installing:
-uvx --from git+https://github.com/launierglez/fontdeck.git fontdeck
+python3 fontdeck.pyz --font-dir ./collection --install Inter --source popular
+python3 fontdeck.pyz --font-dir ./collection --installed
+python3 fontdeck.pyz --font-dir ./collection --uninstall Inter
 ```
 
-### 4. Run from a Local Clone
+## Install the fontdeck command
+
+For the examples below, install the command with `pipx` or replace `fontdeck` with `python3 fontdeck.pyz` or `py fontdeck.pyz`.
 
 ```sh
-git clone https://github.com/launierglez/fontdeck.git
-cd fontdeck
-./fontdeck
+pipx install https://github.com/launierglez/fontdeck/releases/download/v1.1.0/fontdeck-1.1.0-py3-none-any.whl
 ```
 
 ## ⌨️ Interactive TUI Controls
@@ -88,9 +72,9 @@ cd fontdeck
 | `PgUp` / `PgDn` / `Home` / `End` | Fast list navigation |
 | `Space` | Toggle selection (`[x]`) on highlighted font |
 | `Type any characters` | Live filter by name, category, or description |
-| `Ctrl+A` / `Ctrl+X` | Select visible (up to 50) / Clear all selections |
+| `Ctrl+A` / `Ctrl+X` | Select all matches (catalog limit of 50) / Clear selection |
 | `Ctrl+R` | Force-refresh current catalog (bypass cache) |
-| `Enter` | Proceed to scope selection (or Update/Uninstall on the **Installed** tab) |
+| `Enter` | Install (choose scope where available) or update/remove on **Installed** |
 | `Esc` | Clear search filter, go back, or quit |
 
 ## 🛠️ CLI Usage Examples
@@ -123,11 +107,19 @@ fontdeck --clear-cache
 
 > 💡 **Tip:** If you hit GitHub's unauthenticated rate limit (60 req/hr), export `GITHUB_TOKEN` or `GH_TOKEN` in your shell — FontDeck picks it up automatically.
 
+## Updates and file ownership
+
+* `--update` skips matching known versions. Use `--install` to reinstall a family. Missing requested fonts and declined CLI license prompts return a nonzero exit code.
+* FontDeck stages the new family before replacing the old one. It checks `.fontdeck.json` before removal or replacement. New installations record filenames and unexpected files block the operation.
+* v1.0 metadata has no file inventory. On the first replacement or removal, FontDeck keeps the original directory in a hidden sibling folder named `.backup-<id>` and prints its location. Recover any manually added files before deleting the backup.
+* Downloads are limited to 512 MiB each and extracted fonts to 512 MiB per family. FontDeck checks GitHub SHA-256 digests when supplied and downloads up to three files per family concurrently.
+
 ## 📁 Installation Paths
 
 | Platform | User Scope | Global Scope |
 | --- | --- | --- |
 | **Linux / BSD (Fontconfig)** | `~/.local/share/fonts/<Provider>/<Font>/` *(or `$XDG_DATA_HOME/fonts/...`)* | `/usr/local/share/fonts/<Provider>/<Font>/` (`sudo` / `doas`, `0644`) |
+| **Windows (experimental)** | `%LOCALAPPDATA%\Microsoft\Windows\Fonts\FontDeck\<Provider>\<Font>` | Unsupported |
 | **macOS** | `~/Library/Fonts/<Provider>/<Font>/` | `/Library/Fonts/<Provider>/<Font>/` (`sudo`, `0644`) |
 
 Providers map to clean subdirectories: `NerdFonts`, `GoogleFonts`, `MicrosoftFonts`, and `PopularFonts`.
@@ -136,6 +128,8 @@ Providers map to clean subdirectories: `NerdFonts`, `GoogleFonts`, `MicrosoftFon
 
 ```sh
 PYTHONPATH=src python3 -m unittest discover -s tests -v
+python3 build_portable.py
+python3 dist/fontdeck.pyz --version
 ```
 
 ## 🙏 Credits & Upstream Sources

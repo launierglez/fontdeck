@@ -18,6 +18,15 @@ GOOGLE_DOWNLOAD_LIST_BASE = "https://fonts.google.com/download/list?family="
 _MD_LINK_RE = re.compile(r"\[([^\]]+)\]\((https://github\.com/[^)\s]+)\)")
 
 
+def github_sha256(item: dict) -> str:
+    digest = item.get("digest") or ""
+    if not isinstance(digest, str) or not digest.lower().startswith("sha256:"):
+        return ""
+    if not re.fullmatch(r"[a-fA-F0-9]{64}", digest[7:]):
+        raise NetworkError("Invalid SHA-256 digest in GitHub release.")
+    return digest[7:]
+
+
 def _detect_archive_type(filename: str) -> ArchiveType | None:
     lower = filename.lower()
     if lower.endswith(".tar.xz"):
@@ -106,8 +115,8 @@ def resolve_github_asset(
 
     pattern = re.compile(font.asset_pattern, re.IGNORECASE) if font.asset_pattern else None
 
-    def collect_candidates(use_pattern: bool) -> list[tuple[int, str, ArchiveType, int]]:
-        found: list[tuple[int, str, ArchiveType, int]] = []
+    def collect_candidates(use_pattern: bool) -> list[tuple[int, str, ArchiveType, int, dict]]:
+        found: list[tuple[int, str, ArchiveType, int, dict]] = []
         for item in assets:
             name = str(item.get("name", ""))
             url = str(item.get("browser_download_url", ""))
@@ -126,7 +135,7 @@ def resolve_github_asset(
                 # Avoid web-only / checksum / patcher bundles on generic fallback
                 if any(skip in lower for skip in ("woff", "web", "sha256", "patcher", "-src.")):
                     continue
-            found.append((_format_priority(archive_type), url, archive_type, size))
+            found.append((_format_priority(archive_type), url, archive_type, size, item))
         found.sort(key=lambda entry: (entry[0], entry[3]))
         return found
 
@@ -139,13 +148,14 @@ def resolve_github_asset(
             f"Could not find a compatible font archive in latest release of '{font.repo}' ({tag})."
         )
 
-    _, url, archive_type, size = candidates[0]
+    _, url, archive_type, size, selected = candidates[0]
     return replace(
         font,
         url=url,
         archive_type=archive_type,
         size_bytes=size,
         version=tag,
+        sha256=font.sha256 or github_sha256(selected),
     )
 
 

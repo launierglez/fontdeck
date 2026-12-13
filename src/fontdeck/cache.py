@@ -30,6 +30,8 @@ class CatalogCache:
         try:
             with open(path, "r", encoding="utf-8") as fh:
                 envelope = json.load(fh)
+            if not isinstance(envelope, dict):
+                return None
             fetched_at = float(envelope.get("fetched_at", 0.0))
             age = time.time() - fetched_at
             if allow_stale or age <= ttl_seconds:

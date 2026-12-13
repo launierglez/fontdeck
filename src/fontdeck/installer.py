@@ -13,7 +13,9 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import uuid
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable
 
@@ -33,6 +35,7 @@ from fontdeck.models import (
     InstalledFont,
     InstallResult,
     InstallScope,
+    sanitize_dirname,
 )
 from fontdeck.platform_os import (
     get_privilege_tool,
@@ -40,7 +43,11 @@ from fontdeck.platform_os import (
     needs_font_cache,
     privilege_validate_cmd,
     suggest_install_cmd,
+    supports_global,
+    windows_registration,
 )
+
+from fontdeck.windows_fonts import register_changes
 
 ProgressCallback = Callable[[int, int], None]
 ResolveCallback = Callable[[FontAsset], FontAsset]
@@ -76,6 +83,8 @@ def _unique_target_path(extract_dir: Path, filename: str) -> Path:
     """Return a non-colliding target path inside extract_dir."""
     # Ensure safe filename (no leading dash to avoid CLI option ambiguity).
     safe_name = filename.lstrip("-") or f"font_{filename}"
+    if os.name == "nt" and (":" in safe_name or Path(safe_name).is_reserved()):
+        raise ExtractionError(f"Unsupported Windows font filename: {safe_name}")
     candidate = extract_dir / safe_name
     if not candidate.exists():
         return candidate
@@ -126,21 +135,30 @@ def download_file(
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp, open(part_file, "wb") as out:
                 total = int(resp.headers.get("Content-Length", 0) or 0)
+                if total > MAX_EXTRACTED_BYTES:
+                    raise ExtractionError("Download exceeds 512 MiB.")
                 downloaded = 0
                 while True:
                     chunk = resp.read(65536)
                     if not chunk:
                         break
-                    out.write(chunk)
                     downloaded += len(chunk)
+                    if downloaded > MAX_EXTRACTED_BYTES:
+                        raise ExtractionError("Download exceeds 512 MiB.")
+                    out.write(chunk)
                     if progress_cb is not None:
                         progress_cb(downloaded, total)
                     elif not quiet:
                         _render_terminal_progress(label, downloaded, total)
+                if total and downloaded != total:
+                    raise OSError("Incomplete download")
             os.replace(part_file, dest)
             if progress_cb is None and not quiet:
                 print()
             return
+        except (ExtractionError, ValueError) as exc:
+            part_file.unlink(missing_ok=True)
+            raise ExtractionError(str(exc)) from exc
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             last_exc = exc
             if part_file.exists():
@@ -176,15 +194,18 @@ def extract_font_files(
     archive_path: Path,
     archive_type: ArchiveType,
     extract_dir: Path,
+    budget: int | None = None,
 ) -> list[Path]:
     """Safely extract .ttf/.otf/.ttc files into extract_dir."""
     extract_dir.mkdir(parents=True, exist_ok=True)
     extracted: list[Path] = []
-    budget = MAX_EXTRACTED_BYTES
+    if budget is None:
+        budget = MAX_EXTRACTED_BYTES
 
     if archive_type in (ArchiveType.TTF, ArchiveType.OTF, ArchiveType.TTC):
         target = _unique_target_path(extract_dir, archive_path.name)
-        shutil.copy2(archive_path, target)
+        with archive_path.open("rb") as src, target.open("wb") as out:
+            _copy_limited(src, out, budget)
         return [target]
 
     if archive_type == ArchiveType.CAB_EXE:
@@ -194,31 +215,37 @@ def extract_font_files(
                 "'cabextract' is required to extract Microsoft Core Fonts. "
                 f"Install it first: {suggest_install_cmd('cabextract')}"
             )
-        staging = extract_dir / "_cab_staging"
-        staging.mkdir(parents=True, exist_ok=True)
-        proc = subprocess.run(
-            [cabextract, "-q", "-L", "-d", str(staging), "--", str(archive_path)],
-            capture_output=True,
-            text=True,
-            check=False,
+        # Stream each Core Fonts member so cabextract cannot fill the staging disk.
+        listing = subprocess.run(
+            [cabextract, "-l", "--", str(archive_path)], capture_output=True, text=True, check=True
         )
-        if proc.returncode != 0:
-            raise ExtractionError(f"cabextract failed ({proc.returncode}): {proc.stderr.strip()}")
-        for candidate in sorted(staging.rglob("*")):
-            if candidate.is_file() and _is_valid_font_member(candidate.name):
-                target = _unique_target_path(extract_dir, candidate.name)
-                shutil.copy2(candidate, target)
-                extracted.append(target)
-        shutil.rmtree(staging, ignore_errors=True)
+        for line in listing.stdout.splitlines():
+            fields = line.split("|", 2)
+            if len(fields) != 3 or not fields[0].strip().isdigit():
+                continue
+            name = fields[2].strip()
+            if not _is_valid_font_member(name) or any(c in name for c in "*?[]"):
+                continue
+            target = _unique_target_path(extract_dir, Path(name).name.lower())
+            if int(fields[0]) > budget:
+                raise ExtractionError("CAB exceeds remaining extraction limit.")
+            with subprocess.Popen(
+                [cabextract, "-q", "-p", "-F", name, "--", str(archive_path)],
+                stdout=subprocess.PIPE,
+            ) as proc, target.open("wb") as out:
+                budget -= _copy_limited(proc.stdout, out, budget)
+            if proc.returncode or target.stat().st_size != int(fields[0]):
+                raise ExtractionError(f"Failed to extract {name}")
+            extracted.append(target)
         return extracted
 
     if archive_type in (ArchiveType.TAR_XZ, ArchiveType.TAR_GZ):
         if archive_type == ArchiveType.TAR_XZ and not HAS_LZMA:
             raise ExtractionError("Python was built without lzma support; cannot extract .tar.xz.")
-        mode = "r:xz" if archive_type == ArchiveType.TAR_XZ else "r:gz"
+        mode = "r|xz" if archive_type == ArchiveType.TAR_XZ else "r|gz"
         try:
             with tarfile.open(archive_path, mode=mode) as tf:
-                for member in tf.getmembers():
+                for member in tf:
                     if not member.isfile():
                         continue
                     if not _is_valid_font_member(member.name):
@@ -262,9 +289,104 @@ def extract_font_files(
     raise ExtractionError(f"Unsupported archive format: {archive_type}")
 
 
+def _metadata(directory: Path, source: FontSource) -> dict:
+    marker = directory / METADATA_FILENAME
+    if directory.is_symlink() or directory.parent.is_symlink() or marker.is_symlink() or not marker.is_file():
+        return {}
+    try:
+        data = json.loads(marker.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict) or data.get("source") != source.value:
+        return {}
+    identity = data.get("id")
+    if not isinstance(identity, str) or not identity.strip() or sanitize_dirname(identity) != directory.name:
+        return {}
+    return data
+
+
+def _check_contents(directory: Path, source: FontSource, identity: str) -> bool:
+    """Validate ownership and return True for legacy installs without an inventory."""
+    data = _metadata(directory, source)
+    if not identity or data.get("id") != identity:
+        raise PermissionError(f"Refusing to modify unmanaged directory: {directory}")
+    # v1.0 had no inventory. Only accept its original metadata and font-only layout.
+    names = data.get("files")
+    legacy = "files" not in data
+    if legacy and all(k in data for k in ("name", "repo", "version", "category")):
+        names = [p.name for p in directory.iterdir() if p.name.lower().endswith(FONT_EXTENSIONS)]
+    if not isinstance(names, list) or not names or not all(
+        isinstance(n, str) and n.lower().endswith(FONT_EXTENSIONS) for n in names
+    ):
+        raise PermissionError(f"Invalid font inventory: {directory}")
+    allowed = set(names) | {METADATA_FILENAME}
+    for path in directory.iterdir():
+        if path.name not in allowed or path.is_symlink() or not path.is_file():
+            raise PermissionError(f"Unexpected file in font directory: {path}")
+    return legacy
+
+
+def _move_directory(src: Path, dst: Path, priv_tool: str | None) -> None:
+    if priv_tool:
+        subprocess.run([priv_tool, "mv", "--", str(src), str(dst)], check=True)
+    else:
+        src.rename(dst)
+
+
+def _report_backup(path: Path) -> None:
+    print(f"Legacy installation had no file inventory. Backup retained at {path}", file=sys.stderr)
+
+
+def _replace_family(
+    files: list[Path], marker: Path, destination: Path, font: FontAsset, priv_tool: str | None
+) -> None:
+    """Prepare a complete sibling directory before moving the old version aside."""
+    parent = destination.parent
+    if parent.is_symlink() or destination.is_symlink():
+        raise PermissionError(f"Refusing linked destination: {destination}")
+    token = uuid.uuid4().hex
+    stage = parent / (".stage-" + token)
+    backup = parent / (".backup-" + token)
+
+    def remove(path):
+        if priv_tool:
+            subprocess.run([priv_tool, "rm", "-rf", "--", str(path)], check=True)
+        else:
+            shutil.rmtree(path)
+
+    try:
+        _install_files_to_dest(files, marker, stage, priv_tool=priv_tool)
+        replacing = destination.exists()
+        if replacing:
+            legacy = _check_contents(destination, font.source, font.id)
+            _move_directory(destination, backup, priv_tool)
+        try:
+            _move_directory(stage, destination, priv_tool)
+            if windows_registration():
+                try:
+                    register_changes(destination, backup if replacing else None)
+                except BaseException:
+                    _move_directory(destination, stage, priv_tool)
+                    raise
+        except BaseException:
+            if replacing:
+                _move_directory(backup, destination, priv_tool)
+            raise
+        if replacing:
+            if legacy:
+                _report_backup(backup)
+            else:
+                remove(backup)
+    finally:
+        if stage.exists():
+            remove(stage)
+
+
 def detect_installed_fonts(scope: InstallScope | None = None) -> list[InstalledFont]:
     """Scan managed FontDeck directories and return currently installed fonts."""
     scopes = [scope] if scope is not None else [InstallScope.USER, InstallScope.GLOBAL]
+    if not supports_global():
+        scopes = [s for s in scopes if s == InstallScope.USER]
     found: list[InstalledFont] = []
 
     for current_scope in scopes:
@@ -279,21 +401,19 @@ def detect_installed_fonts(scope: InstallScope | None = None) -> list[InstalledF
             for entry in children:
                 if not entry.is_dir() or entry.name.startswith("."):
                     continue
-                font_files = [
-                    p
-                    for p in entry.iterdir()
-                    if p.is_file() and p.name.lower().endswith(FONT_EXTENSIONS)
-                ]
-                if not font_files:
+                metadata = _metadata(entry, source)
+                if not metadata:
                     continue
-                total_size = sum(p.stat().st_size for p in font_files if p.exists())
-                metadata: dict = {}
-                meta_path = entry / METADATA_FILENAME
-                if meta_path.is_file():
-                    try:
-                        metadata = json.loads(meta_path.read_text(encoding="utf-8"))
-                    except (OSError, json.JSONDecodeError):
-                        metadata = {}
+                try:
+                    font_files = [
+                        p for p in entry.iterdir()
+                        if p.name.lower().endswith(FONT_EXTENSIONS) and not p.is_symlink() and p.is_file()
+                    ]
+                    if not font_files:
+                        continue
+                    total_size = sum(p.stat().st_size for p in font_files)
+                except OSError:
+                    continue
                 found.append(
                     InstalledFont(
                         source=source,
@@ -313,6 +433,8 @@ def detect_installed_fonts(scope: InstallScope | None = None) -> list[InstalledF
 
 def refresh_font_cache(target_dirs: list[Path], *, priv_tool: str | None = None, quiet: bool = False) -> bool:
     """Run fc-cache on Linux/BSD systems if fontconfig is available (no-op on macOS)."""
+    if windows_registration() and not quiet:
+        print("Sign out and back in to apply Windows font changes.")
     if not needs_font_cache():
         return True
 
@@ -334,6 +456,8 @@ def refresh_font_cache(target_dirs: list[Path], *, priv_tool: str | None = None,
 
 
 def _resolve_privilege_tool(needs_elevation: bool, *, quiet: bool = False) -> str | None:
+    if needs_elevation and not supports_global():
+        raise PermissionError("Only user scope is available.")
     if not needs_elevation or is_root():
         return None
     priv_tool = get_privilege_tool()
@@ -372,6 +496,35 @@ def _install_files_to_dest(
             shutil.copy2(src, dest_dir / src.name)
 
 
+def _download_archives(font: FontAsset, items: list[tuple[str, str]], work_dir: Path, quiet: bool):
+    """Bound both pending transfers and temporary disk use. Extract in manifest order."""
+    hashes = dict(font.extra_sha256)
+
+    def fetch(index: int) -> Path:
+        explicit, url = items[index]
+        filename = Path(explicit or url.split("?", 1)[0]).name
+        if font.archive_type not in (ArchiveType.TTF, ArchiveType.OTF, ArchiveType.TTC):
+            filename = f"pkg_{index}.{font.archive_type.value}"
+        elif not _is_valid_font_member(filename):
+            raise ExtractionError(f"Invalid font filename: {filename}")
+        folder = work_dir / str(index)
+        folder.mkdir()
+        archive = folder / filename
+        download_file(url, archive, font.name, quiet=quiet or len(items) > 1)
+        expected = hashes.get(url) or (font.sha256 if len(items) == 1 else "")
+        if expected and not verify_sha256(archive, expected):
+            raise ExtractionError(f"SHA-256 checksum mismatch for {filename}.")
+        return archive
+
+    if len(items) == 1:
+        yield fetch(0)
+        return
+    workers = 3
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for start in range(0, len(items), workers):
+            yield from pool.map(fetch, range(start, min(start + workers, len(items))))
+
+
 def install_font_batch(
     fonts: list[FontAsset],
     scope: InstallScope,
@@ -395,6 +548,7 @@ def install_font_batch(
         tmp_path = Path(tmp)
 
         for index, raw_font in enumerate(fonts, start=1):
+            work_dir = tmp_path / f"item_{index}"
             font = raw_font
             try:
                 if resolve_fn is not None and not font.url and not font.urls and not font.named_urls:
@@ -425,43 +579,29 @@ def install_font_batch(
                     size_suffix = f" ({font.size_human})" if font.size_bytes > 0 else ""
                     print(f"\n[{index}/{len(fonts)}] ==> {font.name}{size_suffix}")
 
-                work_dir = tmp_path / f"item_{index}"
                 extract_dir = work_dir / "extracted"
                 work_dir.mkdir(parents=True, exist_ok=True)
                 extract_dir.mkdir(parents=True, exist_ok=True)
 
-                sha_map = dict(font.extra_sha256)
+                remaining = MAX_EXTRACTED_BYTES
                 all_extracted: list[Path] = []
-
-                for url_idx, (explicit_name, url) in enumerate(download_items, start=1):
-                    url_basename = Path(url.split("?", 1)[0]).name
-                    if explicit_name:
-                        archive_name = Path(explicit_name).name
-                    elif font.archive_type in (ArchiveType.TTF, ArchiveType.OTF, ArchiveType.TTC) and url_basename:
-                        archive_name = url_basename
-                    else:
-                        archive_name = f"pkg_{url_idx}.{font.archive_type.value}"
-                    archive_file = work_dir / archive_name
-
-                    label = font.name if len(download_items) == 1 else f"{font.name} ({url_idx}/{len(download_items)})"
-                    download_file(url, archive_file, label, quiet=quiet)
-
-                    expected_sha = sha_map.get(url) or (font.sha256 if len(download_items) == 1 else "")
-                    if expected_sha and not verify_sha256(archive_file, expected_sha):
-                        raise ExtractionError(f"SHA-256 checksum mismatch for {label}.")
-
-                    extracted = extract_font_files(archive_file, font.archive_type, extract_dir)
+                for archive_file in _download_archives(font, download_items, work_dir, quiet):
+                    extracted = extract_font_files(archive_file, font.archive_type, extract_dir, remaining)
+                    remaining -= sum(path.stat().st_size for path in extracted)
+                    archive_file.unlink()
                     all_extracted.extend(extracted)
 
                 if not all_extracted:
                     raise ExtractionError(f"No .ttf/.otf/.ttc files found in {font.name}.")
 
                 meta_file = work_dir / METADATA_FILENAME
-                meta_file.write_text(json.dumps(font.to_metadata_dict(), indent=2), encoding="utf-8")
+                metadata = font.to_metadata_dict()
+                metadata["files"] = sorted(path.name for path in all_extracted)
+                meta_file.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
 
                 source_dir = get_source_dir(scope, font.source)
                 dest_dir = source_dir / font.install_dirname
-                _install_files_to_dest(all_extracted, meta_file, dest_dir, priv_tool=priv_tool)
+                _replace_family(all_extracted, meta_file, dest_dir, font, priv_tool)
 
                 touched_source_dirs.append(source_dir)
                 results.append(
@@ -479,6 +619,8 @@ def install_font_batch(
                 results.append(InstallResult(font=font, success=False, error=str(exc)))
                 if not quiet:
                     print(f"  Error installing {font.name}: {exc}", file=sys.stderr)
+            finally:
+                shutil.rmtree(work_dir, ignore_errors=True)
 
     if touched_source_dirs:
         refresh_font_cache(touched_source_dirs, priv_tool=priv_tool, quiet=quiet)
@@ -488,7 +630,10 @@ def install_font_batch(
 
 def _is_managed_font_dir(font: InstalledFont) -> bool:
     """Verify font.path is a direct child of a managed FontDeck source directory."""
-    expected_parent = get_source_dir(font.scope, font.source).resolve()
+    expected_parent = get_source_dir(font.scope, font.source)
+    if font.path.parent != expected_parent or font.path.name != font.name:
+        return False
+    expected_parent = expected_parent.resolve()
     try:
         resolved = font.path.resolve()
     except OSError:
@@ -520,15 +665,27 @@ def uninstall_fonts(
             outcomes.append((item, False, f"Directory does not exist: {item.path}"))
             continue
         try:
-            if item.scope == InstallScope.GLOBAL and priv_tool:
-                subprocess.run([priv_tool, "rm", "-rf", "--", str(item.path)], check=True)
-                touched_global.append(get_source_dir(item.scope, item.source))
+            legacy = _check_contents(item.path, item.source, item.font_id)
+            tool = priv_tool if item.scope == InstallScope.GLOBAL else None
+            if legacy or windows_registration():
+                backup = item.path.with_name(".backup-" + uuid.uuid4().hex)
+                _move_directory(item.path, backup, tool)
+                if windows_registration():
+                    try:
+                        register_changes(item.path, backup, removing=True)
+                    except BaseException:
+                        _move_directory(backup, item.path, tool)
+                        raise
+                if legacy:
+                    _report_backup(backup)
+                else:
+                    shutil.rmtree(backup)
+            elif tool:
+                subprocess.run([tool, "rm", "-rf", "--", str(item.path)], check=True)
             else:
                 shutil.rmtree(item.path)
-                if item.scope == InstallScope.GLOBAL:
-                    touched_global.append(get_source_dir(item.scope, item.source))
-                else:
-                    touched_user.append(get_source_dir(item.scope, item.source))
+            touched = touched_global if item.scope == InstallScope.GLOBAL else touched_user
+            touched.append(get_source_dir(item.scope, item.source))
             outcomes.append((item, True, ""))
             if not quiet:
                 print(f"  Removed {item.display_name} ({item.path})")
